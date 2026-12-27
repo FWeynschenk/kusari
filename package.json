@@ -1,0 +1,1 @@
+{"type":"module","private":true,"name":"kusari","scripts":{"start":"npx serve . --listen 3012","test":"node tools/check.mjs"}}

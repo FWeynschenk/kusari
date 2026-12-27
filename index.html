@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kusari</title>
+<meta name="claude:search" content="Kusari is a 3D town building game for phones, with real physics. The player gathers wood, stone, clay, tea and glass, houses villagers on small Japanese islands with mosaic Gaudí roofs, and links the islands with arches designed by hanging a chain with sandbags and turning it over. A city builder, resource management and bridge building game in one, with a fixed path of unlocks ending in a temple.">
+<meta name="description" content="Hang a chain, turn it over, and it becomes a bridge. Grow a mosaic town across six islands. Free in the browser, made for phones.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#1b2a6b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b2a6b'/%3E%3Cpath d='M5 25C6 2 26 2 27 25' fill='none' stroke='%23ffb21e' stroke-width='5' stroke-dasharray='6 1.500'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="labels"></div>
+
+<div id="hud" hidden>
+  <header><div id="stats"></div><div id="res"></div></header>
+  <footer>
+    <button id="goal"><span id="goalT"></span><span id="goalP"></span><i><u id="goalB"></u></i></button>
+    <nav><button id="bBuild">Build</button><button id="bPath">Path</button><button id="bMore">More</button></nav>
+  </footer>
+</div>
+
+<div id="placing" class="panel" hidden><div><h2 id="plName"></h2><p id="plText"></p></div><div class="row"><button id="plNo">Cancel</button><button id="plYes" class="go">Build here</button></div></div>
+
+<div id="work" hidden>
+  <header class="panel"><div><h2 id="wName"></h2><p id="wTip"></p></div><button id="wClose">Leave</button></header>
+  <footer class="panel" id="wFoot">
+    <div id="wBags"></div>
+    <div id="wLen"><button id="wLess" aria-label="Shorter chain">−</button><p><b id="wN"></b><span id="wPar"></span></p><button id="wMoreL" aria-label="Longer chain">+</button></div>
+    <div id="wCost"></div>
+    <button id="wFlip" class="go">Turn it over</button>
+  </footer>
+</div>
+
+<div id="veil" hidden></div>
+<section id="sheet" class="panel" hidden><div id="sBody"></div></section>
+<div id="toast" role="status" hidden></div>
+<div id="dragbag" hidden></div>
+
+<section id="title">
+  <h1>Kusari</h1>
+  <p id="lead">Hang a chain, turn it over, and it becomes a bridge.</p>
+  <button id="bStart" class="go" disabled>Loading</button>
+</section>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
