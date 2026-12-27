@@ -2,6 +2,10 @@
 
 Town builder with real physics, made for phones. Gather goods, house people and link six islands with stone arches. Every arch is designed the way Gaudí did it: hang a chain, add sandbags where the weight will be, and turn it over.
 
+![Kusari](preview.jpg)
+
+Play it at https://flwe.nl/kusari/. Every push to `main` publishes it (`.github/workflows/publish.yml`), without `tools/`, `README.md` and `package.json`.
+
 Static files, no build step. Run with `npm start` and open http://localhost:3012.
 
 | Part | How it works |
