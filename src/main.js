@@ -2,12 +2,14 @@
 import * as THREE from 'three';
 import RAPIER from '../vendor/rapier.js';
 import { RES, BUILD, STEPS, SPOT, YARD, LEVEL, SEASONS, ROOM } from './data.js';
-import { islets, plots, works, near } from './layout.js';
+import { islets, plots, works, near, curves } from './layout.js';
 import { Gfx, U } from './gfx.js';
 import * as M from './models.js';
 import { World } from './world.js';
 import { Goods } from './goods.js';
 import { WS, finished } from './workshop.js';
+import { Board, dye } from './board.js';
+import { Fit } from './fit.js';
 import { Town } from './state.js';
 import { sfx, unlock, sound, pause } from './audio.js';
 import { clamp, damp, lerp, angle, store } from './util.js';
@@ -61,7 +63,7 @@ function pathSheet() {
 }
 function moreSheet(again) {
   const o = town.order, row = (c, own) => `<span class="cost">${Object.entries(c).map(([r, n]) => `<span class="${own && Math.floor(town.res[r]) < n ? 'no' : ''}"><img src="${pics[r]}" alt="${RES[r]}">${n}</span>`).join('')}</span>`, eat = town.people / 45, mk = town.b.filter(b => b.t === 'orchard').reduce((a, b) => a + town.speed(b) / 5, 0);
-  open(`<h2>Town</h2><dl class="facts"><div><dt>People with work</dt><dd>${Math.min(town.people, town.jobs)} of ${town.people}</dd></div><div><dt>Open jobs</dt><dd>${Math.max(0, town.jobs - town.people)}</dd></div><div><dt>Persimmons per minute</dt><dd>${Math.round(mk * 60)} grown, ${Math.round(eat * 60)} eaten</dd></div><div><dt>Cats</dt><dd>${town.cats}</dd></div><div><dt>Light arches</dt><dd>${Object.values(town.done).filter(d => d.light).length} of ${Object.keys(works).length}</dd></div></dl>${o ? `<h2>Trading boat</h2><div class="top"><div><p>Wants</p>${row(o.want, 1)}</div><div><p>Brings</p>${row(o.give)}</div></div><div class="row"><button id="oNo">Send away</button><button id="oYes" class="go" ${town.pay(o.want, true) ? '' : 'disabled'}>Trade</button></div>` : ''}<h2>Settings</h2><div class="row"><button id="mS">${opts.sound ? 'Turn sound off' : 'Turn sound on'}</button><button id="mR">${again ? 'Tap again to erase all' : 'Start over'}</button></div>`, (e) => {
+  open(`<h2>Town</h2><dl class="facts"><div><dt>People with work</dt><dd>${Math.min(town.people, town.jobs)} of ${town.people}</dd></div><div><dt>Open jobs</dt><dd>${Math.max(0, town.jobs - town.people)}</dd></div><div><dt>Persimmons per minute</dt><dd>${Math.round(mk * 60)} grown, ${Math.round(eat * 60)} eaten</dd></div><div><dt>Cats</dt><dd>${town.cats}</dd></div><div><dt>Arches solved without hints</dt><dd>${Object.values(town.done).filter(d => d.light).length} of ${Object.keys(works).length}</dd></div></dl>${o ? `<h2>Trading boat</h2><div class="top"><div><p>Wants</p>${row(o.want, 1)}</div><div><p>Brings</p>${row(o.give)}</div></div><div class="row"><button id="oNo">Send away</button><button id="oYes" class="go" ${town.pay(o.want, true) ? '' : 'disabled'}>Trade</button></div>` : ''}<h2>Settings</h2><div class="row"><button id="mS">${opts.sound ? 'Turn sound off' : 'Turn sound on'}</button><button id="mR">${again ? 'Tap again to erase all' : 'Start over'}</button></div>`, (e) => {
     $('mS').onclick = () => { opts.sound = !opts.sound; sound(opts.sound); moreSheet(); }; $('mR').onclick = () => { if (again) { resetting = true; store.clear(); location.reload(); } else moreSheet(true); };
     if (o) { $('oYes').onclick = () => { const c = town.cats; if (town.serve()) { sfx.step(); world.sync(town); close(); toast('Good trade', town.cats > c ? 'A cat stayed behind. Joy +1' : ''); } }; $('oNo').onclick = () => { town.skip(); close(); }; }
   });
@@ -96,57 +98,58 @@ function goGoal() {
   if (n.got) { const b = town.b.find(b => BUILD[b.t].makes === Object.keys(n.got)[0]); if (b) { const p = plots[b.p]; fly(p.x, p.y, p.z, 20); toast('Swipe over the logs', '', 2200); } } if (!STEPS[town.step]) buildSheet();
 }
 
-// ---- the chain workshop
+// ---- building an arch: the plan
+let board = null;
+const SAY = { fixed: 'The hint put that one there. It stays.', lamp: 'Its lantern has to lie on a lantern of the plan.', bare: 'Only a stone with a lantern can cover a lantern.', drag: 'Drag the stone into the plan.' };
 function openWork(id) {
-  const w = works[id]; if (!town.open(id) || !town.reach(w.temple ? 5 : w.from)) return; close(); endPlace(); const prev = town.done[id] || town.draft?.[id]; WS.mat = gfx.mat; ws = new WS(RAPIER, gfx, id, prev); if (world.arches[id]) world.arches[id].visible = false; if (w.temple) for (const k in world.arches) if (works[k]?.temple) world.arches[k].visible = false;
-  ws.onSplash = (p) => world.burst(p.x, 0.1, p.z, 9, 0.42); ws.onEnd = (ok) => ok && winWork(id); ws.onBack = (y) => { $('wFoot').hidden = false; $('wTip').textContent = y.up ? 'It rose where the red mark is: too much bag there, or too little beside it.' : 'It sank where the red mark is: hang more weight there.'; workHud(); };
-  $('hud').hidden = true; $('work').hidden = false; $('wFoot').hidden = false; $('wName').textContent = w.name; $('wTip').textContent = w.tip; rig.back = { c: rig.c.clone(), d: rig.d, az: rig.az, el: rig.el }; rig.to = null; ws.key = ''; workHud(); sfx.open(); world.clear = w.temple ? null : { x: w.ox + w.ux * w.span, z: w.oz + w.uz * w.span };
+  const w = works[id]; if (!town.open(id) || !town.reach(w.temple ? 5 : w.from)) return; close(); endPlace(); WS.mat = gfx.mat; const fit = new Fit(w, w.puz, town.draft[id]); ws = new WS(gfx, id, fit); if (world.arches[id]) world.arches[id].visible = false; if (w.temple) for (const k in world.arches) if (works[k]?.temple) world.arches[k].visible = false;
+  ws.onSplash = (p) => world.burst(p.x, 0.1, p.z, 9, 0.42); ws.onEnd = () => winWork(id);
+  $('hud').hidden = true; $('work').hidden = false; $('wFoot').hidden = $('wClose').hidden = false; $('wName').textContent = w.name; $('wTip').textContent = w.tip; board = new Board(fit, (e) => { if (e !== 'change') { $('wTip').textContent = SAY[e]; return; } ws.sync(); $('wTip').textContent = w.tip; keep(); workHud(); });
+  rig.back = { c: rig.c.clone(), d: rig.d, az: rig.az, el: rig.el }; rig.to = null; ws.key = ''; workHud(); sfx.open(); world.clear = w.temple ? null : { x: w.ox + w.ux * w.span, z: w.oz + w.uz * w.span };
 }
+const keep = () => { if (ws?.mode === 'plan') town.draft[ws.id] = ws.fit.save(); };
 function workHud() {
-  if (!ws) return; const w = ws.w, n = ws.n, first = !town.done[ws.id], c = first ? town.workCost(ws.id, n) : {}, pr = ws.prob, miss = first && !town.pay(c, true), key = [n, pr, JSON.stringify(town.res) && miss, ws.bags.map(b => b.span), first && Object.values(c).join(), Object.keys(c).map(r => Math.floor(town.res[r]) >= c[r]).join()].join('|'); if (key === ws.key) return; ws.key = key;
-  $('wBags').innerHTML = w.bags.length ? ws.bags.map(b => `<button class="bag ${b.span >= 0 ? 'on' : ''}" data-i="${b.i}" aria-label="Sandbag of ${b.w}">${b.w}</button>`).join('') : '<p>No weights on this one. Pull the chain up or down and turn it over.</p>';
-  $('wBags').querySelectorAll('.bag').forEach(e => e.onpointerdown = (ev) => { ev.preventDefault(); const b = ws.bags[+e.dataset.i]; drag = { mode: 'bag', b, id: ev.pointerId, fresh: true }; moveBag(ev); });
-  $('wN').textContent = n + ' stones'; $('wPar').textContent = n <= w.par ? 'Light arch, joy +2' : `Light arch at ${w.par}`; $('wCost').innerHTML = first ? costHtml(c) : 'Rebuilding is free'; $('wCost').className = 'cost';
-  const over = Object.keys(c).some(r => c[r] > town.room); $('wFlip').disabled = !!pr || miss; $('wFlip').textContent = pr === 'boat' ? 'The boat does not fit' : pr === 'reach' ? 'Not high enough' : miss ? (over ? 'Needs more storage' : 'Gather more first') : 'Turn it over';
+  if (!ws) return; const w = ws.w, f = ws.fit, d = town.done[ws.id], c = d ? {} : w.cost, miss = !town.pay(c, true), full = f.full, key = [full, f.left, f.help, Object.keys(c).map(r => Math.floor(town.res[r]) >= c[r]).join(), town.room].join('|'); if (key === ws.key) return; ws.key = key;
+  $('wCost').innerHTML = d ? 'Building again is free' : costHtml(c); $('wBonus').textContent = d?.light ? 'Solved on your own' : f.help ? 'Solved with help' : 'Without hints: joy +2';
+  const over = Object.keys(c).some(r => c[r] > town.room); $('wGo').disabled = !full || miss; $('wGo').textContent = !full ? `${f.left} to fill` : miss ? (over ? 'Needs more storage' : 'Gather more first') : 'Drop the scaffold'; $('wHint').disabled = full;
 }
-$('wLess').onclick = () => ws.links_(ws.sel, -1) || sfx.no(); $('wMoreL').onclick = () => ws.links_(ws.sel, 1) || sfx.no();
-$('wFlip').onclick = () => { if (ws.flip()) { $('wFoot').hidden = true; $('wTip').textContent = ws.w.quake ? 'Loads first, then the scaffold goes, then the ground shakes.' : 'Loads first, then the scaffold goes, then the daruma crosses.'; } };
+$('wHint').onclick = () => { if (ws?.mode === 'plan') board.hint(); };
+$('wGo').onclick = () => { if (!ws || ws.mode !== 'plan' || !ws.fit.full) return; keep(); board.off = true; $('wFoot').hidden = $('wClose').hidden = true; $('wTip').textContent = 'Every stone leans on the next. Nothing else holds them.'; ws.start(); };
 $('wClose').onclick = () => leaveWork();
-function leaveWork() { if (!ws || ws.mode === 'stood') return; (town.draft ||= {})[ws.id] = ws.state(); ws.end(); ws = null; world.clear = null; for (const k in world.arches) world.arches[k].visible = true; $('work').hidden = true; $('hud').hidden = false; if (rig.back) { rig.to = rig.back; rig.back = null; } labels([]); }
-function addArch(id, d, anim) { const w = works[id]; (world.curves ||= {})[id] = d.c; WS.mat = gfx.mat; world.setArch(id, finished(id, d.c)); if (w.temple) { const key = id + 'p'; if (!world.arches[key]) { const m = world.mesh(M.templePart(id)); m.position.set(islets[5].x, 1, islets[5].z); world.setArch(key, m); if (anim) world.drop(m, 16); } } }
+function shut() { ws.end(); ws = board = null; $('drag').hidden = true; world.clear = null; for (const k in world.arches) world.arches[k].visible = true; $('work').hidden = true; $('hud').hidden = false; labels([]); }
+function leaveWork() { if (!ws || ws.mode !== 'plan') return; keep(); shut(); save(); if (rig.back) { rig.to = rig.back; rig.back = null; } }
+function addArch(id, d, anim) { const w = works[id]; (world.curves ||= {})[id] = d.c; WS.mat = gfx.mat; world.setArch(id, finished(id, d.c, d.col)); if (w.temple) { const key = id + 'p'; if (!world.arches[key]) { const m = world.mesh(M.templePart(id)); m.position.set(islets[5].x, 1, islets[5].z); world.setArch(key, m); if (anim) world.drop(m, 16); } } }
 function winWork(id) {
-  const w = works[id], first = !town.done[id], n = ws.n, st = ws.state(), c = ws.cur.map(p => p.map(q => [+q[0].toFixed(3), +q[1].toFixed(3)])); sfx.win();
-  setTimeout(() => { if (!ws) return; const was = !!town.done[id]?.light; ws.end(); ws = null; world.clear = null; for (const k in world.arches) world.arches[k].visible = true; town.finish(id, n, { ...st, c }); addArch(id, town.done[id], first); $('work').hidden = true; $('hud').hidden = false; rig.back = null; labels([]); if (town.done[id].light && !was) toast('Light arch', 'Joy +2'); if (first && w.to !== undefined) { world.reveal(w.to); sfx.mist(); const s = islets[w.to]; fly(s.x, 1.5, s.z, 40); } else if (w.temple) fly(islets[5].x, 5, islets[5].z, 62, 0); save(); }, 900);
+  const w = works[id], first = !town.done[id], was = !!town.done[id]?.light, o = { c: ws.cur.map(p => p.map(q => q.map(v => +v.toFixed(3)))), col: ws.col, n: ws.st.length, light: !ws.fit.help }; sfx.win();
+  setTimeout(() => { if (!ws) return; shut(); town.finish(id, o); addArch(id, town.done[id], first); rig.back = null; if (town.done[id].light && !was) toast('Solved on your own', 'Joy +2'); if (first && w.to !== undefined) { world.reveal(w.to); sfx.mist(); const s = islets[w.to]; fly(s.x, 1.5, s.z, 40); } else if (w.temple) fly(islets[5].x, 5, islets[5].z, 62, 0); save(); }, 900);
 }
 
 // ---- touch
 let drag = null; const pts = new Map(), view = $('view');
 const rayAt = (x, y) => { ray.setFromCamera({ x: x / innerWidth * 2 - 1, y: 1 - y / innerHeight * 2 }, gfx.cam); return ray.ray; };
-const moveBag = (e) => { const p = ws.toPlane(rayAt(e.clientX, e.clientY - 34)); p.y -= 0.2; ws.hold(drag.b, p); workHud(); };
 function grab(x, y, r = 0.5) { const i = goods.near(rayAt(x, y), r); if (!i) return false; const b = town.b.find(b => b.id === i.id); if (!b || !b.yard) { goods.drop(i); return false; } const res = BUILD[b.t].makes; if (town.res[res] >= town.room) { if (!drag?.full) { toast('Your store is full', town.open('store') ? 'Build a storehouse' : 'Use some first'); if (drag) drag.full = true; } return true; } const p = i.b.translation(), q = i.b.rotation(); goods.fly.push({ r: i.r, a: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], to: null, t: 0 }); goods.drop(i); town.take(b, 1); sfx.pick(); return true; }
 view.addEventListener('pointerdown', (e) => {
   unlock(); view.setPointerCapture?.(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (!started) return; if (sheet) return close(); rig.to = null;
   if (pts.size === 2) { const [a, b] = [...pts.values()]; drag = { mode: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), d0: rig.d, az0: rig.az }; return; }
-  if (ws) { if (ws.mode !== 'hang') return; const p = ws.toPlane(rayAt(e.clientX, e.clientY)), b = ws.bagAt(p); if (b) { drag = { mode: 'bag', b, id: e.pointerId }; return; } const q = ws.nearest(p.x, p.y); drag = { mode: 'chain', k: q.k, y: e.clientY, id: e.pointerId, acc: 0 }; ws.sel = q.k; return; }
+  if (ws) { if (ws.mode === 'show') ws.speed = 3; return; }   // a tap hurries it along
   drag = { mode: e.button === 2 ? 'turn' : 'pan', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), id: e.pointerId }; if (!place && e.button !== 2 && goods.near(rayAt(e.clientX, e.clientY), 0.5)) { drag.mode = 'swipe'; grab(e.clientX, e.clientY); }
 });
 addEventListener('pointermove', (e) => {
-  if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (!drag) return;
+  if (board) return board.move(e); if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (!drag) return;
   if (drag.mode === 'pinch') { if (pts.size < 2 || ws) return; const [a, b] = [...pts.values()]; rig.d = clamp(drag.d0 * drag.d / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), 14, 110); rig.az = drag.az0 + angle(Math.atan2(b.y - a.y, b.x - a.x) - drag.a); return; }
-  if (drag.id !== e.pointerId) return; if (drag.mode === 'bag') return ws && moveBag(e);
-  if (drag.mode === 'chain') { if (!ws) return; const step = 17; drag.acc += e.clientY - drag.y; drag.y = e.clientY; while (Math.abs(drag.acc) >= step) { const s = Math.sign(drag.acc); drag.acc -= s * step; if (!ws.links_(drag.k, s)) { drag.acc = 0; break; } } return workHud(); }
+  if (drag.id !== e.pointerId) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (drag.mode === 'swipe') { const n = Math.ceil(Math.hypot(dx, dy) / 14) || 1; for (let i = 1; i <= n; i++) grab(drag.x + dx * i / n, drag.y + dy * i / n, 0.62); }
   else if (drag.mode === 'turn') { rig.az -= dx * 0.008; rig.el = clamp(rig.el + dy * 0.005, 0.45, 1.25); }
   else if (!ws) { const k = 2 * rig.d * Math.tan(gfx.cam.fov * Math.PI / 360) / innerHeight, c = Math.cos(rig.az), s = Math.sin(rig.az), fx = -dx * k, fz = -dy * k / Math.sin(rig.el); rig.c.x = clamp(rig.c.x + c * fx + s * fz, -58, 28); rig.c.z = clamp(rig.c.z - s * fx + c * fz, -72, 14); }
   drag.x = e.clientX; drag.y = e.clientY;
 });
 const up = (e) => {
-  pts.delete(e.pointerId); if (!drag) return; const d = drag; if (d.mode === 'pinch') { drag = null; return; } if (d.id !== e.pointerId) return; drag = null;
-  if (d.mode === 'bag' && ws) { ws.letGo(d.b); workHud(); return; } if (e.type === 'pointercancel') return; if (d.mode === 'pan' && !ws && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 12 && performance.now() - d.t < 500) tap(e.clientX, e.clientY);
+  pts.delete(e.pointerId); board?.up(e); if (!drag) return; const d = drag; if (d.mode === 'pinch') { drag = null; return; } if (d.id !== e.pointerId) return; drag = null;
+  if (e.type === 'pointercancel') return; if (d.mode === 'pan' && !ws && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 12 && performance.now() - d.t < 500) tap(e.clientX, e.clientY);
 };
 addEventListener('pointerup', up); addEventListener('pointercancel', up); view.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', (e) => { if (!ws && !sheet && started) rig.d = clamp(rig.d * Math.exp(e.deltaY * 0.0012), 14, 110); }, { passive: true });
-addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (sheet) close(); else if (place) endPlace(); else if (ws) leaveWork(); } if (ws && ws.mode === 'hang') { if (e.key === 'ArrowDown') ws.links_(ws.sel, 1); if (e.key === 'ArrowUp') ws.links_(ws.sel, -1); workHud(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (sheet) close(); else if (place) endPlace(); else if (ws) leaveWork(); } });
 document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('touchmove', e => { if (!e.target.closest?.('#sBody')) e.preventDefault(); }, { passive: false });
 function nearestOnScreen(list, pos, r) { let best = null, bd = r; for (const q of list) { const p = project(pos(q)), d = Math.hypot(p.x - tapAt.x, p.y - tapAt.y); if (p.ok && d < bd) { bd = d; best = q; } } return best; }
 let tapAt = { x: 0, y: 0 };
@@ -154,7 +157,7 @@ function tap(x, y) {
   tapAt = { x, y }; const T = new THREE.Vector3(); const px = innerHeight / (2 * rig.d * Math.tan(gfx.cam.fov * Math.PI / 360));   // pixels per unit
   if (place) { const q = nearestOnScreen(place.list, q => T.set(q.p.x, q.p.y + 0.2, q.p.z), Math.max(30, px * 1.3)); if (q) choose(q); return; }
   const b = nearestOnScreen(town.b, b => T.set(plots[b.p].x, plots[b.p].y + 0.6, plots[b.p].z), Math.max(26, px * 1.05)); if (b) { sfx.tap(); if (b.yard >= 3 && town.res[BUILD[b.t].makes] < town.room) { const n = Math.min(b.yard, town.room - Math.floor(town.res[BUILD[b.t].makes])); goods.send(b, n); town.take(b, n); for (let i = 0; i < Math.min(n, 6); i++) setTimeout(sfx.pick, i * 60); return; } return infoSheet(b); }
-  const a = nearestOnScreen(Object.keys(works).filter(id => town.done[id]), id => { const w = works[id]; return T.set(w.ox + w.ux * w.span / 2, w.oy + Math.max(...town.done[id].c.flat().map(q => q[1])) * 0.8, w.oz + w.uz * w.span / 2); }, Math.max(34, px * 1.8)); if (a) { const d = town.done[a], w = works[a]; open(`<h2>${w.name}</h2><p><b>${d.n} stones. ${d.light ? 'A light arch.' : `With ${w.par} or fewer it would be a light arch, worth joy +2.`}</b></p><button id="aR" class="go">Hang the chain again</button>`, () => $('aR').onclick = () => openWork(a)); return; }
+  const a = nearestOnScreen(Object.keys(works).filter(id => town.done[id]), id => { const w = works[id]; return T.set(w.ox + w.ux * w.span / 2, w.oy + Math.max(...town.done[id].c.flat().map(q => q[1])) * 0.8, w.oz + w.uz * w.span / 2); }, Math.max(34, px * 1.8)); if (a) { const d = town.done[a], w = works[a]; open(`<h2>${w.name}</h2><p><b>${d.n} stones. ${d.light ? 'Solved on your own.' : 'Solve it without hints for joy +2.'}</b></p><button id="aR" class="go">Build it again</button>`, () => $('aR').onclick = () => openWork(a)); return; }
   const s = nearestOnScreen(plots.filter(p => town.reach(p.s) && !town.b.some(b => b.p === p.i)), p => T.set(p.x, p.y + 0.2, p.z), Math.max(20, px * 0.9)); if (s?.spot) { const t = Object.keys(BUILD).find(k => BUILD[k].spot === s.spot); toast(SPOT[s.spot][0].toUpperCase() + SPOT[s.spot].slice(1), town.open(t) ? `Good for a ${BUILD[t].name.toLowerCase()}` : 'You cannot use this yet'); }
 }
 $('goal').onclick = goGoal; $('bBuild').onclick = buildSheet; $('bPath').onclick = pathSheet; $('bMore').onclick = () => moreSheet();
@@ -163,8 +166,8 @@ $('goal').onclick = goGoal; $('bBuild').onclick = buildSheet; $('bPath').onclick
 function camera(dt) {
   const c = gfx.cam;
   if (ws) {
-    const w = ws.w, foot = $('wFoot').hidden ? 0.03 : ($('wFoot').offsetHeight + 16) / innerHeight, wide = innerHeight < 560 && innerWidth > 700, head = wide ? 0.03 : ($('work').firstElementChild.offsetHeight + 18) / innerHeight, f = ws.frame(c.aspect, head, wide ? 0.03 : foot); ws.cam ||= { ...f, e: 1 }; for (const k of ['d', 'x', 'y']) ws.cam[k] = damp(ws.cam[k], f[k], 5, dt); ws.cam.e = damp(ws.cam.e, 0, 3, dt);
-    const s = w.temple ? 1 : ws.s ??= sideOf(w), nx = -w.uz * s, nz = w.ux * s, q = 0.13, P = new THREE.Vector3(w.ox + w.ux * ws.cam.x, w.oy + ws.cam.y, w.oz + w.uz * ws.cam.x); c.position.set(P.x + nx * ws.cam.d * Math.cos(q), P.y + ws.cam.d * Math.sin(q), P.z + nz * ws.cam.d * Math.cos(q)); c.position.lerp(camFrom, ws.cam.e * (ws.t < 3 ? 1 : 0)); if (c.position.y < 1.2) c.position.y = 1.2; c.up.set(0, 1, 0); c.lookAt(P); { const a = Math.atan2(-nx, -nz) + 0.035; gfx.disc.value.set(Math.sin(a), 0.055, Math.cos(a)).normalize(); } shake(dt); gfx.shadowAt(P, Math.max(12, ws.cam.d * 0.34)); gfx.scene.fog.near = 60 + ws.cam.d; gfx.scene.fog.far = 200 + ws.cam.d; return;
+    const w = ws.w, foot = $('wFoot').hidden ? 0.03 : ($('wFoot').offsetHeight + 16) / innerHeight, wide = innerHeight <= 560 && innerWidth >= 700, cover = wide && !$('wFoot').hidden ? 575 / innerWidth : 0, head = wide ? 0.03 : ($('work').firstElementChild.offsetHeight + 18) / innerHeight, f = ws.frame(c.aspect * (1 - cover), head, wide ? 0.03 : foot); f.x -= (w.temple ? 1 : ws.s ??= sideOf(w)) * cover * f.d * Math.tan(c.fov * Math.PI / 360) * c.aspect; ws.cam ||= { ...f, e: 1 }; for (const k of ['d', 'x', 'y']) ws.cam[k] = damp(ws.cam[k], f[k], 5, dt); ws.cam.e = damp(ws.cam.e, 0, 3, dt);
+    const s = w.temple ? 1 : ws.s ??= sideOf(w), nx = -w.uz * s, nz = w.ux * s, q = ws.q = damp(ws.q ?? 0.3, ws.mode === 'plan' ? 0.3 : 0.13, 3, dt), P = new THREE.Vector3(w.ox + w.ux * ws.cam.x, w.oy + ws.cam.y, w.oz + w.uz * ws.cam.x); c.position.set(P.x + nx * ws.cam.d * Math.cos(q), P.y + ws.cam.d * Math.sin(q), P.z + nz * ws.cam.d * Math.cos(q)); c.position.lerp(camFrom, ws.cam.e * (ws.t < 3 ? 1 : 0)); if (c.position.y < 1.2) c.position.y = 1.2; c.up.set(0, 1, 0); c.lookAt(P); { const a = Math.atan2(-nx, -nz) + 0.035; gfx.disc.value.set(Math.sin(a), 0.055, Math.cos(a)).normalize(); } shake(dt); gfx.shadowAt(P, Math.max(12, ws.cam.d * 0.34)); gfx.scene.fog.near = 60 + ws.cam.d; gfx.scene.fog.far = 200 + ws.cam.d; return;
   }
   if (rig.to) { const t = rig.to; rig.c.x = damp(rig.c.x, t.c.x, 3.4, dt); rig.c.y = damp(rig.c.y, t.c.y, 3.4, dt); rig.c.z = damp(rig.c.z, t.c.z, 3.4, dt); rig.d = damp(rig.d, t.d, 3.4, dt); if (t.az !== undefined) rig.az += angle(t.az - rig.az) * (1 - Math.exp(-3.4 * dt)); if (rig.c.distanceTo(t.c) < 0.05 && Math.abs(rig.d - t.d) < 0.1) rig.to = null; } else rig.c.y = damp(rig.c.y, 1.5, 2, dt);
   if (!started && !still) rig.az += dt * 0.05; const e = clamp(rig.el + (rig.d - 40) * 0.002, 0.5, 1.25), off = started ? rig.d * 0.035 : -rig.d * 0.02; c.position.set(rig.c.x + Math.sin(rig.az) * Math.cos(e) * rig.d, rig.c.y + Math.sin(e) * rig.d, rig.c.z + Math.cos(rig.az) * Math.cos(e) * rig.d); c.up.set(0, 1, 0); c.lookAt(rig.c.x + Math.sin(rig.az) * off, rig.c.y, rig.c.z + Math.cos(rig.az) * off); shake(dt); camFrom.copy(c.position); const h = Math.min(46, rig.d * 0.36 * Math.max(1, c.aspect)); gfx.shadowAt(rig.c, h + 3); gfx.scene.fog.near = 45 + rig.d; gfx.scene.fog.far = 150 + rig.d;
@@ -172,7 +175,7 @@ function camera(dt) {
 const camFrom = new THREE.Vector3();
 const shake = (dt) => { gfx.kick = damp(gfx.kick || 0, 0, 6, dt); const k = still ? 0 : gfx.kick + Math.abs(gfx.sway || 0) * 1.6; if (k > 0.002) { gfx.cam.position.x += Math.sin(time * 61) * k * 0.4; gfx.cam.position.y += Math.sin(time * 53) * k * 0.4; } };
 // the side of a bridge with open water in front
-function sideOf(w) { const mx = w.ox + w.ux * w.span / 2, mz = w.oz + w.uz * w.span / 2; let best = 1, bs = -1e9; for (const s of [1, -1]) { const nx = -w.uz * s, nz = w.ux * s; let q = nz * 3; for (const i of islets) { if (i.i === w.from || i.i === w.to) continue; const dx = i.x - mx, dz = i.z - mz, al = dx * nx + dz * nz, ac = Math.abs(-dx * nz + dz * nx); if (al > 0 && al < 40 && ac < i.r + 3) q -= 20; } if (q > bs) { bs = q; best = s; } } return best; }
+function sideOf(w) { const mx = w.ox + w.ux * w.span / 2, mz = w.oz + w.uz * w.span / 2; let best = 1, bs = -1e9; for (const s of [1, -1]) { const nx = -w.uz * s, nz = w.ux * s; let q = nz * 3; for (const i of islets) { if (i.i === w.from || i.i === w.to) continue; const dx = i.x - mx, dz = i.z - mz, al = dx * nx + dz * nz, ac = Math.abs(-dx * nz + dz * nx); if (al > 0 && al < 40 && ac < i.max + 3) q -= 20; } if (q > bs) { bs = q; best = s; } } return best; }
 
 // ---- events from the town
 function wire() {
@@ -180,9 +183,9 @@ function wire() {
     if (e === 'made') goods.make(x); else if (e === 'carry') { const c = town.b.filter(b => b.t === 'carrier' && plots[b.p].s === plots[x.p].s)[0], p = plots[c.p]; goods.send(x, 1, new THREE.Vector3(p.x, p.y + 0.7, p.z)); }
     else if (e === 'step') { sfx.step(); const g = Object.entries(x.give || {}).map(([r, n]) => `${n} ${RES[r].toLowerCase()}`).join(', '); toast(x.now || 'Done', g ? 'You get ' + g : '', x.now ? 4200 : 2300); if (town.step >= STEPS.length && !done) { done = true; setTimeout(finale, 1600); } } else if (e === 'order') toast('A trading boat is in', 'Look under More');
   };
-  goods.on = (e, f) => { if (e === 'landed') { const c = $('c-' + f.r); if (c) { c.classList.add('pop'); setTimeout(() => c.classList.remove('pop'), 110); } } else if (e === 'splash') { world.burst(f.x, 0.1, f.z, 7, 0.2); sfx.splash(); } }; world.onLand = () => sfx.build();
+  goods.on = (e, f) => { if (e === 'landed') { const c = $('c-' + f.r); if (c) { c.classList.add('pop'); setTimeout(() => c.classList.remove('pop'), 110); } } }; world.onLand = () => sfx.build();
 }
-function finale() { sfx.win(); setTimeout(sfx.bell, 1500); fly(islets[5].x, 6, islets[5].z, 66, 0); const n = Object.values(town.done).reduce((a, d) => a + d.n, 0); setTimeout(() => open(`<h2>The temple stands</h2><p><b>${n} stones, held up only by their own weight. ${town.people} people and ${town.cats} cats live between them.</b></p><p>The town is yours now. Fill the islands, or hang the chains again for nine light arches.</p><button class="go" id="fO">Back to town</button>`, () => $('fO').onclick = close), 3400); }
+function finale() { sfx.win(); setTimeout(sfx.bell, 1500); fly(islets[5].x, 6, islets[5].z, 66, 0); const n = Object.values(town.done).reduce((a, d) => a + (d.n || 0), 0); setTimeout(() => open(`<h2>The temple stands</h2><p><b>${n} stones, held up only by their own weight. ${town.people} people and ${town.cats} cats live between them.</b></p><p>The town is yours now. Fill the islands, or build the arches again, all nine without a hint.</p><button class="go" id="fO">Back to town</button>`, () => $('fO').onclick = close), 3400); }
 const aimV = new THREE.Vector3(); const aim = (r) => { const e = $('c-' + r), b = e?.getBoundingClientRect(), x = b && b.width ? b.x + 18 : 40, y = b && b.width ? b.y + 17 : 60; const q = rayAt(x, y); return aimV.copy(q.origin).addScaledVector(q.direction, Math.min(10, rig.d * 0.3)); };
 
 // ---- loop
@@ -192,25 +195,24 @@ function frame(now) {
 }
 function tick(dt) {
   time += dt; U.uTime.value = still ? time * 0.3 : time;
-  if (started) { town.day += dt / DAYLEN; if (!ws) town.tick(dt); else if (ws.mode === 'hang') town.tick(dt); st += dt; if (st > 8) { st = 0; save(); } }
+  if (started) { town.day += dt / DAYLEN; if (!ws) town.tick(dt); else if (ws.mode === 'plan') town.tick(dt); st += dt; if (st > 8) { st = 0; save(); } }
   const day = started ? town.day : 0.1; gfx.setTime(day % 1, day); if (!ws) goods.step(dt, aim); world.step(town, dt, time); if (ws) { ws.step(dt); if (ws) workHud(); } camera(dt); gfx.water.position.x = gfx.cam.position.x; gfx.water.position.z = gfx.cam.position.z;
   if (place) { place.ghost.position.y = place.pick.p.y + 0.12 + Math.sin(time * 4) * 0.06; }
-  const L = []; if (ws) { ws.g.updateMatrixWorld(); for (const l of ws.lab || []) L.push({ v: ws.world(l), t: String(l.t), c: l.c }); }
-  else if (started && !sheet && !place) { const n = need(); if (n.work && town.open(n.work)) { const w = works[n.work]; L.push({ pin: 1, c: 'pin', t: w.name, v: new THREE.Vector3(w.ox + w.ux * w.span / 2, w.oy + 1.2, w.oz + w.uz * w.span / 2), act: () => openWork(n.work) }); } if (town.order && world.bt > 0.9) L.push({ pin: 1, c: 'pin', t: 'Trade', v: world.boat.position.clone().setY(2.6), act: () => moreSheet() }); }
+  const L = []; if (!ws && started && !sheet && !place) { const n = need(); if (n.work && town.open(n.work)) { const w = works[n.work]; L.push({ pin: 1, c: 'pin', t: w.name, v: new THREE.Vector3(w.ox + w.ux * w.span / 2, w.oy + 1.2, w.oz + w.uz * w.span / 2), act: () => openWork(n.work) }); } if (town.order && world.bt > 0.9) L.push({ pin: 1, c: 'pin', t: 'Trade', v: world.boat.position.clone().setY(2.6), act: () => moreSheet() }); }
   for (const f of floats) { f.t += dt; L.push({ v: f.v.clone().setY(f.v.y + f.t * 1.1), t: f.text, c: 'plus', o: clamp(2.6 - f.t * 1.7) }); } while (floats[0]?.t > 1.6) floats.shift(); labels(L);
   if (started && !ws) hud(); if (!window.G?.fast) gfx.render();
 }
 
 async function boot() {
   let sv = store.get(); await new Promise(r => setTimeout(r, 30)); const wn = console.warn; console.warn = () => { }; await RAPIER.init(); console.warn = wn;
-  gfx = new Gfx(view); mosaic(); photos(); ghostMat = gfx.mat.clone(); { const { tinted } = await import('./gfx.js'); ghostMat = tinted({ transparent: true, opacity: 0.82 }); }
-  town = new Town(sv); opts = { ...opts, ...sv?.opts }; done = !!sv?.done_; sound(opts.sound); world = new World(gfx); goods = new Goods(RAPIER, gfx); let back = null;
+  gfx = new Gfx(view); mosaic(); photos(); dye(); ghostMat = gfx.mat.clone(); { const { tinted } = await import('./gfx.js'); ghostMat = tinted({ transparent: true, opacity: 0.82 }); }
+  town = new Town(sv); opts = { ...opts, ...sv?.opts }; done = !!sv?.done_; sound(opts.sound); world = new World(gfx); goods = new Goods(RAPIER, gfx, world); let back = null;
   if (sv?.at) back = town.away((Date.now() - sv.at) / 1000);
   world.sync(town); goods.sync(town); goods.fill(town); for (const id in town.done) { addArch(id, town.done[id]); if (works[id].to !== undefined) world.reveal(works[id].to, true); } wire(); world.lights();
-  const fit = () => gfx.size(innerWidth, innerHeight); addEventListener('resize', fit); fit(); const b = $('bStart'); b.disabled = false; b.textContent = sv ? 'Continue' : 'Start'; if (sv) $('lead').textContent = `${town.people} people are waiting.`;
+  const fit = () => { gfx.size(innerWidth, innerHeight); board?.size(); }; addEventListener('resize', fit); fit(); const b = $('bStart'); b.disabled = false; b.textContent = sv ? 'Continue' : 'Start'; if (sv) $('lead').textContent = `${town.people} people are waiting.`;
   b.onclick = () => { unlock(); started = true; $('title').classList.add('out'); setTimeout(() => $('title').hidden = true, 500); $('hud').hidden = false; hud(); const p = plots.find(p => p.spot === 'wood'); if (!town.b.length) fly(p.x * 0.6, 1.5, p.z * 0.6, 34, Math.atan2(p.x, p.z) * 0.6); else fly(0, 1.5, 0, 40); if (back) setTimeout(() => toast('While you were away', Object.entries(back).map(([r, n]) => `${n} ${RES[r].toLowerCase()}`).join(', '), 4000), 700); };
   addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { pause(document.hidden); if (document.hidden) { hid = Date.now(); save(); } else if (hid && started && !ws) { const s = (Date.now() - hid) / 1000; if (s > 60) { town.away(s); for (const i of [...goods.items]) goods.drop(i); goods.fill(town); world.sync(town); } hid = 0; } });
-  if (location.search.includes('dev')) window.G = { get town() { return town; }, world, goods, gfx, rig, works, plots, get ws() { return ws; }, openWork, startPlace, choose, info: infoSheet, tick, addArch, winWork, fly, get place() { return place; }, sync() { world.sync(town); goods.sync(town); } };
+  if (location.search.includes('dev')) window.G = { get town() { return town; }, world, goods, gfx, rig, works, plots, curves, get ws() { return ws; }, get board() { return board; }, openWork, startPlace, choose, info: infoSheet, tick, addArch, winWork, fly, get place() { return place; }, sync() { world.sync(town); goods.sync(town); } };
   last = performance.now(); requestAnimationFrame(frame); document.documentElement.dataset.ready = 1;
 }
 let hid = 0;

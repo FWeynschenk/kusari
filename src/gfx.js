@@ -15,9 +15,15 @@ function shards(size = 512) {
   }
   const t = new THREE.DataTexture(d, size, size); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
+// how far the coast of each island is, per direction: one row per island
+function coast() {
+  const W = 256, d = new Uint8Array(W * 8 * 4); islets.forEach((s, j) => { for (let i = 0; i < W; i++) d[(j * W + i) * 4] = s.levels[0].r((i + 0.5) / W * Math.PI * 2) / 16 * 255; });
+  const t = new THREE.DataTexture(d, W, 8); t.wrapS = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+}
 export const U = {
+  tCoast: { value: null },
   tVor: { value: null }, uTime: { value: 0 }, uNight: { value: 0 }, uSnow: { value: 0 }, uSun: { value: new THREE.Vector3(0.5, 0.7, 0.4) }, uSunC: { value: new THREE.Color() },
-  uFol: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uFog: { value: new THREE.Color() }, uTop: { value: new THREE.Color() }, uIs: { value: islets.map(s => new THREE.Vector3(s.x, s.z, s.r)) }, uFar: { value: 1 },
+  uFol: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uFog: { value: new THREE.Color() }, uTop: { value: new THREE.Color() }, uIs: { value: islets.map(s => new THREE.Vector3(s.x, s.z, s.max)) }, uFar: { value: 1 },
 };
 // kinds of surface, in attribute aK.x; aK.y is the scale (tiles, scales) or the sort (foliage)
 export const K = { plain: 0, mosaic: 1, leaf: 2, glow: 3, scale: 4, stone: 5, grass: 6, rainbow: 7, glass: 8 };
@@ -77,7 +83,7 @@ const A = new THREE.Color(), B = new THREE.Color();
 export class Gfx {
   constructor(canvas) {
     this.r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFSoftShadowMap; this.r.shadowMap.autoUpdate = false;
-    U.tVor.value = shards(); this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(0xffffff, 60, 170); this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 420);
+    U.tVor.value = shards(); U.tCoast.value = coast(); this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(0xffffff, 60, 170); this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 420);
     this.sun = new THREE.DirectionalLight(0xffffff, 3); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.05; this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.7); this.scene.add(this.sun, this.sun.target, this.hemi);
     this.mat = material(); this.dpr = Math.min(window.devicePixelRatio || 1, 2); this.q = 1; this.ft = 16; this.slow = 0; this.sea(); this.sky(); this.halos(); this.setTime(0.1, 0);
   }
@@ -85,10 +91,10 @@ export class Gfx {
     const g = new THREE.PlaneGeometry(700, 700); g.rotateX(-Math.PI / 2);
     this.water = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: U, vertexShader: `varying vec3 vP; void main(){ vP=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`,
-      fragmentShader: `uniform sampler2D tVor; uniform float uTime,uNight,uFar; uniform vec3 uIs[6],uSun,uSunC,uFog; varying vec3 vP;
+      fragmentShader: `uniform sampler2D tVor,tCoast; uniform float uTime,uNight,uFar; uniform vec3 uIs[6],uSun,uSunC,uFog; varying vec3 vP;
       void main(){ vec2 p=vP.xz; vec2 dr=vec2(sin(uTime*.35+p.y*.25),cos(uTime*.3+p.x*.22))*.14; float sc=1.3; vec4 t=texture2D(tVor,(p+dr)*sc/${CELLS}.);
         vec2 c=p+((t.yz-.5)*3.)/sc; float r2=fract(t.r*37.7), r3=fract(t.r*91.3);
-        float d=1e3; for(int i=0;i<6;i++){ d=min(d,length(c-uIs[i].xy)-uIs[i].z); }
+        float d=1e3; for(int i=0;i<6;i++){ vec2 q=c-uIs[i].xy; float l=length(q); if(l<uIs[i].z+6.) d=min(d,l-16.*textureLod(tCoast,vec2(atan(q.y,q.x)/6.283185,(float(i)+.5)/8.),0.).r); }
         float w=sin(c.x*.42+uTime*.45+sin(c.y*.23)*1.6)+sin(c.y*.5-uTime*.38+sin(c.x*.19)*1.5);
         vec3 deep=vec3(.012,.085,.27), mid=vec3(.0,.27,.42), lite=vec3(.03,.52,.54), foam=vec3(.93,.95,.88);
         vec3 col=mix(deep,mid,smoothstep(-1.4,.5,w+(t.r-.5)*1.5)); col=mix(col,lite,smoothstep(.7,1.9,w+(r2-.5)*1.3));

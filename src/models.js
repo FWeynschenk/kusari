@@ -140,8 +140,8 @@ function cat(k, a, b) { k.add(ball(0.12, 1), a, { at: [0, 0.11, -0.03], z: [0.85
 const PROPS = {
   daruma(k) { k.add(ball(0.42, 2), '#e02a20', { at: [0, 0.4, 0], z: [1, 0.96, 0.95] }); k.add(ball(0.27, 2), '#ffeedd', { at: [0, 0.46, 0.2], z: [1, 0.85, 0.75] }); for (const s of [-1, 1]) { k.add(ball(0.07, 1), '#fff', { at: [s * 0.11, 0.5, 0.37], z: [1, 1, 0.5] }); k.add(tube([[s * 0.03, 0.6, 0.36], [s * 0.12, 0.64, 0.33], [s * 0.21, 0.58, 0.27]], 0.022, 6, 5), DARK); k.add(tube([[s * 0.02, 0.38, 0.4], [s * 0.1, 0.35, 0.37], [s * 0.17, 0.39, 0.32]], 0.015, 6, 5), DARK); } k.add(ball(0.032, 0), DARK, { at: [0.11, 0.5, 0.405] }); for (const s of [-1, 0, 1]) k.add(tube([[s * 0.1, 0.1, 0.33], [s * 0.13, 0.18, 0.38], [s * 0.1, 0.24, 0.38]], 0.018, 6, 5), GOLD); },
   cat0(k) { cat(k, '#fff6ea', '#f08a3a'); }, cat1(k) { cat(k, '#3a3040', '#2a2230'); }, cat2(k) { cat(k, '#f0963f', '#d06f22'); },
-  bag(k) { k.add(lathe([[0, -0.42], [0.22, -0.4], [0.31, -0.2], [0.26, 0.02], [0.1, 0.16], [0.13, 0.24], [0.05, 0.25]], 12), '#e8b566'); k.add(ring(0.105, 0.025, 12, 5), PERS, { at: [0, 0.16, 0], r: [Math.PI / 2, 0, 0] }); },
-  link(k) { k.add(ring(0.17, 0.05, 14, 6), GOLD, { z: [1.5, 1, 1] }); }, puff(k) { k.add(blob(1, 3, 0.05), '#ffffff'); },
+
+  puff(k) { k.add(blob(1, 3, 0.05), '#ffffff'); },
   boat(k) { k.add(sheet((u, v) => { const w = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(u), 2.6)), 0.6); return [u * 1.5, 0.1 + 0.32 * u * u + 0.18 * Math.abs(v), v * 0.42 * w + 0.0001 * v]; }, 14, 6, 0.24), WOOD); k.add(box(0.6, 0.4, 0.45, 0.06), WHITE, { at: [-0.35, 0.45, 0] }); roof(k, 0.95, 0.75, 0.24, 0.62, HUES.sun, { wave: 0.03 }); k.parts.slice(-1); k.add(cyl(0.035, 0.05, 2.0, 7), WOOD, { at: [0.45, 1.2, 0] }); k.add(sheet((u, v) => [0.5 + 0.22 * (1 - v * v), 1.35 + v * 0.65, u * (0.62 + 0.1 * v)], 6, 8, 0.02, (u, v) => new THREE.Color(Math.floor((v + 1) * 2.5) % 2 ? PERS : WHITE)), '#fff', { r: [0, 0, 0] }); lantern(k, 1.3, 0.72, 0, 1.2); },
 };
 // the temple, in four parts; a mountain of Sagrada spires with pagoda eaves

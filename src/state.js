@@ -1,17 +1,21 @@
 // The town: goods, people, joy, and the path. No graphics.
 import { RES, BUILD, STEPS, LEVEL, YARD, ROOM, EAT } from './data.js';
-import { plots, near, works } from './layout.js';
+import { plots, near, works, islets, MAP } from './layout.js';
 import { rng } from './util.js';
 
 export class Town {
   constructor(save) {
     this.on = () => { };                                // events: made, carry, used, step, people, order
-    Object.assign(this, { res: Object.fromEntries(Object.keys(RES).map(r => [r, 0])), got: {}, b: [], done: {}, step: 0, day: 0, id: 1, cats: 0, served: 0, order: null, orderIn: 60, seen: {} });
+    Object.assign(this, { res: Object.fromEntries(Object.keys(RES).map(r => [r, 0])), got: {}, b: [], done: {}, step: 0, day: 0, id: 1, cats: 0, served: 0, order: null, orderIn: 60, seen: {}, draft: {} });
     this.res.wood = 14; this.res.food = 6;
-    if (save) for (const k of ['res', 'got', 'b', 'done', 'step', 'day', 'id', 'cats', 'served', 'order', 'orderIn', 'seen']) if (save[k] !== undefined) this[k] = save[k];
-    this.b = this.b.filter(b => BUILD[b.t] && plots[b.p]); this.count();
+    if (save) for (const k of ['res', 'got', 'b', 'done', 'step', 'day', 'id', 'cats', 'served', 'order', 'orderIn', 'seen', 'draft']) if (save[k] !== undefined) this[k] = save[k];
+    if (save && save.map !== MAP) this.settle(); this.b = this.b.filter(b => BUILD[b.t] && plots[b.p]); this.count();
   }
-  save() { const o = {}; for (const k of ['res', 'got', 'done', 'step', 'day', 'id', 'cats', 'served', 'order', 'orderIn', 'seen']) o[k] = this[k]; o.b = this.b.map(({ id, t, p, lv, yard, k, fed }) => ({ id, t, p, lv, yard, k: +k.toFixed(2), fed })); o.at = Date.now(); return o; }
+  // a town from before the islands got their shapes: every building finds a plot of its kind, on its own island if there is one
+  settle() {
+    const was = [30, 21, 23, 20, 22], used = new Set(), old = this.b; this.b = []; for (const b of old) { let s = 0, p = b.p; while (s < 4 && p >= was[s]) p -= was[s++]; const d = BUILD[b.t]; if (!d) continue; const free = plots.filter(q => !used.has(q.i) && this.reach(q.s) && (d.spot ? q.spot === d.spot : !q.spot)), q = free.find(q => q.s === s && q.i >= b.p - was.slice(0, s).reduce((a, n) => a + n, 0) + islets[s].plots[0].i) || free.find(q => q.s === s) || free[0]; if (!q) { for (const r in d.cost) this.res[r] += d.cost[r]; continue; } used.add(q.i); this.b.push({ ...b, p: q.i }); }
+  }
+  save() { const o = { map: MAP }; for (const k of ['res', 'got', 'done', 'step', 'day', 'id', 'cats', 'served', 'order', 'orderIn', 'seen', 'draft']) o[k] = this[k]; o.b = this.b.map(({ id, t, p, lv, yard, k, fed }) => ({ id, t, p, lv, yard, k: +k.toFixed(2), fed })); o.at = Date.now(); return o; }
 
   // derived numbers, after every change
   count() {
@@ -25,7 +29,7 @@ export class Town {
       if (d.joy && (!d.uses || d.makes || b.fed)) for (const h of homes) if (near(P, plots[h.p]) < d.range) h.joy += d.joy > 0 ? d.joy * b.lv : d.joy;
     }
     for (const h of homes) { h.joy = Math.max(0, Math.min(BUILD.home.likes[h.lv - 1], h.joy)); this.joy += h.joy; }
-    for (const w of Object.values(this.done)) if (w.light) this.joy += 2;
+    for (const w of Object.values(this.done)) if (w.light) this.joy += 2;   // solved without a hint
     this.room = Math.round(this.room); let left = this.people;
     for (const b of this.b) { const n = BUILD[b.t].work || 0; this.jobs += n; const g = b.id === this.b[0]?.id ? n : Math.min(n, left); b.staff = n ? g / n : 1; left = Math.max(0, left - g); }   // the first woodcutter is you
     for (const b of this.b) if (b.t === 'carrier') { const s = plots[b.p].s; this.haul[s] = (this.haul[s] || 0) + LEVEL[b.lv - 1] * b.staff; }
@@ -66,8 +70,7 @@ export class Town {
   // joy that would change if t stood on plot p
   preview(t, p, b) { const was = this.joy, x = b || { id: -1, t, p, lv: 1, yard: 0, k: 0, fed: true }, old = b?.p; if (b) b.p = p; else this.b.push(x); this.count(); const j = this.joy - was; if (b) b.p = old; else this.b.pop(); this.count(); return j; }
   // arches
-  workCost(id, n) { const w = works[id]; return { ...w.cost, stone: (w.cost.stone || 0) + n * w.per }; }
-  finish(id, n, o) { const w = works[id], old = this.done[id]; if (!old) this.pay(this.workCost(id, n)); this.done[id] = { ...o, n, light: n <= w.par || !!old?.light }; this.count(); this.check(); }
+  finish(id, o) { const old = this.done[id]; if (!old) this.pay(works[id].cost); this.done[id] = { ...o, light: !!o.light || !!old?.light }; delete this.draft[id]; this.count(); this.check(); }
   // the path
   progress(s = STEPS[this.step]) {
     const n = s?.need; if (!n) return [1, 1];

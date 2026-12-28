@@ -2,12 +2,10 @@
 import * as THREE from 'three';
 import { Kit, K, box, cyl, blob, tube } from './geo.js';
 import * as M from './models.js';
-import { islets, plots, works, STEP, H0 } from './layout.js';
+import { islets, plots, works, height, pathR, STEP, H0 } from './layout.js';
 import { ISLETS, BUILD } from './data.js';
-import { height } from './arch.js';
 import { TAU, rng, angle, clamp, lerp, back } from './util.js';
 
-export const pathR = (s, l, a) => { const n = s.levels[l + 1]; if (n) return n.r(a) + 0.58; const L = s.levels[l]; if (s.i === 5) return L.r(a) - 0.75; return L.base < 3.4 ? 1.72 : 1.42; };
 const at = (s, r, a) => [s.x + Math.cos(a) * r, s.z + Math.sin(a) * r];
 const gap = (s, l, a) => { const r = s.levels[l].base; if (!l) for (const d of s.doors) if (Math.abs(angle(a - d.a)) * r < 0.95) return true; return l > 0 && Math.abs(angle(a - s.stair)) * r < 0.55; };
 
@@ -35,16 +33,16 @@ function land(s) {
     k.add(box(0.9, 2.2, 1.9, 0.2), '#d9a27a', { k: K.stone, s: 2.5, at: [s.x + c * (r1 - 0.25), H0 - 1.15, s.z + z * (r1 - 0.25)], r: [0, -d.a, 0] });
   }
   for (const p of s.plots) k.add(new THREE.CircleGeometry(0.98, 26).rotateX(-Math.PI / 2), '#fbffe0', { k: K.grass, at: [p.x, p.y + 0.012, p.z] });
-  // trees between the plots
-  for (const p of s.plots) { if (p.r < 1 || R() > 0.62) continue; const n = s.plots.filter(q => q.l === p.l && q.r > 1).length, a = p.a + TAU / Math.max(n, 1) / 2 * (p.l === 0 ? TAU * p.r / n / 2.45 : 1); if (Math.abs(angle(a - s.stair)) < 0.12 || (!p.l && s.doors.some(d => Math.abs(angle(d.a - a)) * p.r < 1.3)) || s.plots.some(q => q.l === p.l && q !== p && q.r > 1 && Math.abs(angle(q.a - a)) * p.r < 1.05)) continue; const q = at(s, s.levels[p.l].r(a) - 0.62, a), sc = 0.52 + R() * 0.3; k.in([q[0], s.levels[p.l].y, q[1]], R() * 6, sc, () => M.tree(k, s.tree[R() < 0.6 ? 0 : 1], 1 + Math.floor(R() * 5))); cols.push([q[0], q[1], 0.1]); }
-  if (s.i === 5) for (let i = 0; i < 13; i++) { const a = i / 13 * TAU + 0.3, r = s.r - 1.5; if (s.doors.some(d => Math.abs(angle(d.a - a)) < 0.25) || Math.sin(a) > 0.75) continue; const q = at(s, r, a); k.in([q[0], H0, q[1]], a, 0.9 + R() * 0.3, () => M.tree(k, s.tree[i % 2], i)); }
+  // trees where nothing else fits: along the edge and in the corners between plots
+  if (s.i !== 5) s.levels.forEach((L, l) => { const want = Math.round(s.plots.filter(p => p.l === l && p.r > 1).length * 0.6); for (let t = 0, n = 0; t < 400 && n < want; t++) { const a = R() * TAU, r = t < 250 ? L.r(a) - 0.62 : L.r(a) * (0.4 + R() * 0.5), q = at(s, r, a), m = s.room[l](a, r); if (m.edge < 0.5 || m.way < 0.8 || m.stop < 1.2 || (s.levels[l + 1] && r < s.levels[l + 1].r(a) + 0.5) || s.plots.some(p => p.l === l && Math.hypot(p.x - q[0], p.z - q[1]) < 1.3) || cols.some(c => c.l === l && Math.hypot(c.x - q[0], c.z - q[1]) < 1.1)) continue; n++; const sc = 0.52 + R() * 0.3; k.in([q[0], L.y, q[1]], R() * 6, sc, () => M.tree(k, s.tree[R() < 0.6 ? 0 : 1], 1 + Math.floor(R() * 5))); cols.push({ x: q[0], z: q[1], l, r: 0.62 * sc, top: L.y + 1.5 * sc }); } });
+  if (s.i === 5) for (let i = 0; i < 13; i++) { const a = i / 13 * TAU + 0.3, r = s.levels[0].r(a) - 1.6; if (s.doors.some(d => Math.abs(angle(d.a - a)) < 0.25) || Math.sin(a) > 0.75) continue; const q = at(s, r, a); k.in([q[0], H0, q[1]], a, 0.9 + R() * 0.3, () => M.tree(k, s.tree[i % 2], i)); }
   // stray rocks in the water
-  for (let i = 0; i < 6; i++) { const a = R() * TAU, r = s.r + 1.2 + R() * 1.4, q = at(s, r, a); if (s.doors.some(d => Math.abs(angle(d.a - a)) < 0.5)) continue; k.add(blob(0.3 + R() * 0.45, i, 0.2, 1), '#c9a58e', { k: K.stone, s: 3, at: [q[0], -0.05, q[1]] }); }
-  return k.done();
+  for (let i = 0; i < 6; i++) { const a = R() * TAU, r = s.levels[0].r(a) + 1.2 + R() * 1.4, q = at(s, r, a); if (s.doors.some(d => Math.abs(angle(d.a - a)) < 0.5)) continue; k.add(blob(0.3 + R() * 0.45, i, 0.2, 1), '#c9a58e', { k: K.stone, s: 3, at: [q[0], -0.05, q[1]] }); }
+  s.trees = cols; return k.done();
 }
 // triangles for the physics: tops, walls and the bench, coarse
 export function solid(s) {
-  const v = [], f = [], N = 40; s.levels.forEach((L, l) => { const rows = [[0.001, L.y, 1], [L.r, L.y, 0], [L.r, L.y + 0.24, 0], [L.r, l ? L.y - STEP : -1.5, 0.2]], b = v.length / 3; rows.forEach((r, j) => { for (let i = 0; i < N; i++) { const a = i / N * TAU, q = j === 0 ? 0 : r[0](a) - (j === 1 ? 0.24 : j === 2 ? 0.1 : -0.1), p = at(s, q, a); v.push(p[0], r[1], p[1]); } }); for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < N; i++) { const a = b + j * N + i, c = b + j * N + (i + 1) % N; f.push(a, c, a + N, c, c + N, a + N); } }); return [new Float32Array(v), new Uint32Array(f)];
+  const v = [], f = [], N = 80; s.levels.forEach((L, l) => { const rows = [[0.001, L.y, 1], [L.r, L.y, 0], [L.r, L.y + 0.24, 0], [L.r, l ? L.y - STEP : -1.5, 0.2]], b = v.length / 3; rows.forEach((r, j) => { for (let i = 0; i < N; i++) { const a = i / N * TAU, q = j === 0 ? 0 : r[0](a) - (j === 1 ? 0.24 : j === 2 ? 0.1 : -0.1), p = at(s, q, a); v.push(p[0], r[1], p[1]); } }); for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < N; i++) { const a = b + j * N + i, c = b + j * N + (i + 1) % N; f.push(a, c, a + N, c, c + N, a + N); } }); return [new Float32Array(v), new Uint32Array(f)];
 }
 
 export class World {
@@ -80,7 +78,7 @@ export class World {
   setArch(id, group) { if (this.arches[id]) this.g.remove(this.arches[id]); this.arches[id] = group; this.g.add(group); this.lights(); }
   // mist
   makeMist() {
-    const g = M.prop('puff'), mat = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#8a86b0', emissiveIntensity: 0.25 }); islets.forEach((s, i) => { if (!i) { this.mist.push(null); return; } const R = rng(i * 9), n = 30, m = new THREE.InstancedMesh(g, mat, n); m.frustumCulled = false; const q = []; for (let j = 0; j < n; j++) { const a = j * 2.4, r = Math.sqrt(j / n) * (s.r + 1.4), p = at(s, r, a); q.push({ x: p[0], z: p[1], y: 0.7 + (1 - r / s.r) * (s.tops * 1.1) + R() * 0.7, s: 1.5 + R() * 1.5, f: R() * 6 }); } m.userData = { q, k: 1, go: 1 }; this.g.add(m); this.mist.push(m); });
+    const g = M.prop('puff'), mat = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#8a86b0', emissiveIntensity: 0.25 }); islets.forEach((s, i) => { if (!i) { this.mist.push(null); return; } const R = rng(i * 9), n = 36, m = new THREE.InstancedMesh(g, mat, n); m.frustumCulled = false; const q = []; for (let j = 0; j < n; j++) { const a = j * 2.4, r = Math.sqrt(j / n) * (s.levels[0].r(a) + 1.4), p = at(s, r, a); q.push({ x: p[0], z: p[1], y: 0.7 + (1 - r / s.r) * (s.tops * 1.1) + R() * 0.7, s: 1.5 + R() * 1.5, f: R() * 6 }); } m.userData = { q, k: 1, go: 1 }; this.g.add(m); this.mist.push(m); });
   }
   reveal(i, now) { const m = this.mist[i]; if (!m) return; m.userData.go = 0; if (now) m.userData.k = 0; }
   makeSmoke() { this.sm = new THREE.InstancedMesh(M.prop('puff'), new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, emissive: '#ffffff', emissiveIntensity: 0.2, depthWrite: false }), 90); this.sm.frustumCulled = false; this.sp = []; this.g.add(this.sm); }
@@ -116,7 +114,7 @@ export class World {
     for (const m of this.mist) { if (!m || (m.userData.k <= 0 && !m.userData.go)) { if (m) m.visible = false; continue; } const d = m.userData; d.k = clamp(d.k + (d.go ? dt : -dt * 0.55)); d.q.forEach((q, i) => { const c = this.clear, k = clamp(d.k * 1.8 - (i % 7) / 9) * (c ? clamp((Math.hypot(q.x - c.x, q.z - c.z) - 3 - q.s) / 2.5) : 1), o = c ? 0 : 1 - k; X.position.set(q.x + Math.sin(t * 0.2 + q.f) * 0.5 + o * (q.x - islets[this.mist.indexOf(m)].x) * 0.9, q.y + Math.sin(t * 0.5 + q.f) * 0.14 + o * 2, q.z + o * (q.z - islets[this.mist.indexOf(m)].z) * 0.9); X.rotation.set(0, q.f, 0); X.scale.set(q.s * k * 1.25, q.s * k * 0.72, q.s * k * 1.1); X.updateMatrix(); m.setMatrixAt(i, X.matrix); }); m.instanceMatrix.needsUpdate = true; }
     this.pt = (this.pt || 0) + dt; if (this.pt > 0.32 && this.smoke.length) { this.pt = 0; for (let j = 0; j < Math.min(3, 1 + this.smoke.length / 8); j++) { const q = this.smoke[Math.floor(Math.random() * this.smoke.length)]; if (this.sp.length < 80) this.sp.push({ x: q[0], y: q[1], z: q[2], vx: 0.12, vz: -0.06, vy: 0.42, t: 0, l: 2.6, s: 0.15 }); } }
     let n = 0; for (const p of this.sp) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.l < 1) { p.vx *= 0.93; p.vz *= 0.93; } if (p.t < p.l && n < 90) { const k = p.t / p.l; X.position.set(p.x, p.y, p.z); X.rotation.set(0, 0, 0); X.scale.setScalar(p.s * (0.4 + k * 1.1) * (1 - k * k * k)); X.updateMatrix(); this.sm.setMatrixAt(n++, X.matrix); } } this.sp = this.sp.filter(p => p.t < p.l); this.sm.count = n; this.sm.instanceMatrix.needsUpdate = true;
-    const B = this.boat, o = town.order; B.visible = !!o || (this.bt || 0) > 0; this.bt = clamp((this.bt || 0) + (o ? dt : -dt) * 0.3); if (B.visible) { const s = islets[0], a = 1.15, k = back(1 - Math.pow(1 - this.bt, 2)) * 0.98, r = lerp(s.r + 26, s.r + 2.1, Math.min(1, k)); B.position.set(s.x + Math.cos(a) * r, 0.1 + Math.sin(t * 1.4) * 0.06, s.z + Math.sin(a) * r); B.rotation.set(Math.sin(t * 1.1) * 0.05, 0.25, Math.sin(t * 0.9) * 0.04); }
+    const B = this.boat, o = town.order; B.visible = !!o || (this.bt || 0) > 0; this.bt = clamp((this.bt || 0) + (o ? dt : -dt) * 0.3); if (B.visible) { const s = islets[0], a = 1.15, k = back(1 - Math.pow(1 - this.bt, 2)) * 0.98, e = s.levels[0].r(a), r = lerp(e + 26, e + 2.1, Math.min(1, k)); B.position.set(s.x + Math.cos(a) * r, 0.1 + Math.sin(t * 1.4) * 0.06, s.z + Math.sin(a) * r); B.rotation.set(Math.sin(t * 1.1) * 0.05, 0.25, Math.sin(t * 0.9) * 0.04); }
     this.walk(town, dt, t);
   }
 }

@@ -1,27 +1,33 @@
-// node tools/check.mjs: solves every arch, then plays the town from start to finish. Each part runs in its own process.
-// node tools/check.mjs b2: one arch, node tools/check.mjs town: only the town
-import RAPIER from '../vendor/rapier.js';
-import { works, plots, islets } from '../src/layout.js'; import { makeChains, minLinks, Arch, check } from '../src/arch.js'; import { Town } from '../src/state.js'; import { BUILD, STEPS } from '../src/data.js';
+// node tools/check.mjs: solves every plan, checks the islands, then plays the town from start to finish. Each part runs in its own process.
+// node tools/check.mjs b2: one plan, node tools/check.mjs town: only the islands and the town
+import { works, plots, islets, near, pathR, ground, MAP } from '../src/layout.js'; import { Fit, solve } from '../src/fit.js'; import { Town } from '../src/state.js'; import { BUILD, STEPS } from '../src/data.js';
 import { spawn } from 'node:child_process'; import os from 'node:os';
 const only = process.argv[2];
 if (!only) {
   const jobs = [...Object.keys(works), 'town'], out = {}; let code = 0; const next = async () => { for (let j; (j = jobs.shift());) await new Promise(r => { const p = spawn(process.execPath, [process.argv[1], j]); out[j] = ''; p.stdout.on('data', d => out[j] += d); p.stderr.on('data', d => out[j] += d); p.on('close', c => { code ||= c; r(); }); }); };
   const all = [...jobs]; await Promise.all(Array.from({ length: Math.max(1, os.cpus().length) }, next)); for (const j of all) process.stdout.write(out[j]); process.exit(code);
 }
-const warn = console.warn; console.warn = () => { }; await RAPIER.init(); console.warn = warn; let bad = 0; const fail = (m) => { bad++; console.log('FAIL', m); };
-const run = (w, ns, bags) => {
-  const cs = makeChains(w, ns, []); // drag each bag until it hangs over its load, as a player would
-  cs.forEach((c, k) => { c.bags = bags.filter(b => b.x >= w.spans[k][0] && b.x < w.spans[k][1]).map(b => ({ w: b.w, x: b.x, at: (b.x - w.spans[k][0]) / (w.spans[k][1] - w.spans[k][0]) * c.n })); for (let r = 0; r < 9; r++) { c.settle(r ? 90 : 300); for (const b of c.bags) { const p = c.p, i = Math.min(c.n - 1, Math.floor(b.at)), x = p[i].x + (p[i + 1].x - p[i].x) * (b.at - i); b.at = Math.max(0.5, Math.min(c.n - 0.5, b.at + (b.x - x) * 0.8)); } } c.settle(300); });
-  const cur = cs.map(c => c.flipped([c.a[0], 0])), c = check(w, cur); if (c) return c; const a = new Arch(RAPIER, w, cur); while (a.state === 'test') a.tick(1 / 120); const s = a.state; const m = a.worst; a.free(); return s === 'stood' ? 'ok' + m.toFixed(2) : 'x' + a.t.toFixed(0);
-};
+let bad = 0; const fail = (m) => { bad++; console.log('FAIL', m); };
 for (const [id, w] of Object.entries(works)) { if (id !== only) continue;
-  const lo = w.spans.map((_, k) => minLinks(w, k)), good = w.loads.map(l => ({ x: l.x * w.span, w: l.w })), T = lo.reduce((a, b) => a + b), out = [], none = [];
-  for (let e = 0; T + e <= w.max; e += T + e < w.par + 5 ? 1 : 2) { const ns = w.spans.length > 1 ? [lo[0] + Math.floor(e * 0.45), lo[1] + e - Math.floor(e * 0.45)] : [lo[0] + e]; out.push(`${T + e}:${run(w, ns, good)}`); if (e % 3 === 1 || T + e === w.par) none.push(`${T + e}:${run(w, ns, [])}`); }
-  const ok = out.filter(s => s.includes('ok')); console.log(`${id} span ${w.span.toFixed(1)} par ${w.par}\n  matched ${out.join(' ')}\n  no bags ${none.join(' ')}`);
-  if (!ok.length) fail(id + ' cannot be built'); if (w.loads.length && none.some(s => s.includes('ok'))) fail(id + ' stands without bags'); if (!ok.some(s => parseInt(s) <= w.par)) fail(id + ' light build impossible');
+  const f = new Fit(w, w.puz), s = solve(f), n = f.cells.length, area = w.puz.pieces.reduce((a, p) => a + p.length, 0); console.log(`${id} ${n} cells, ${f.p.length} stones, ${s.out.length} answer, ${s.steps} steps to find it`);
+  if (area !== n || f.p.length !== w.pieces || w.puz.lamps.length !== w.lamps) fail(id + ': stones do not match the plan, run tools/puzzle.mjs'); if (s.out.length !== 1) fail(`${id} has ${s.out.length} answers`);
+  w.puz.key.forEach(([r, x, y], i) => { f.p[i].r = r; if (!f.can(f.p[i], x, y)) fail(`${id}: stone ${i} does not fit where the key says`); f.p[i].on = [x, y]; }); if (!f.full || f.left) fail(id + ': the key does not fill the plan');
+  const g = new Fit(w, w.puz, JSON.parse(JSON.stringify(f.save()))); if (!g.full || g.help) fail(id + ': not the same after saving');
+  const h = new Fit(w, w.puz); { const p = h.p[0]; out: for (let y = 0; y < 9; y++) for (let x = 0; x < 11; x++) if (h.can(p, x, y) && [p.r, x, y].join() !== w.puz.key[0].join()) { p.on = [x, y]; break out; } } let k = 0; while (!h.full && k++ < 20) h.hint(); if (!h.full || h.left || !h.help) fail(id + ': hints do not lead to the end');
 }
 if (only !== 'town') process.exit(bad ? 1 : 0);
 console.log('plots', islets.map(s => `${s.name} ${s.plots.length} (${s.plots.filter(p => p.spot).length})`).join(', '));
+for (const s of islets) {
+  for (const p of s.plots) { if (ground(p.x, p.z) !== p.y) fail(`${s.name}: plot ${p.i} is not on its terrace`); for (let a = 0; a < 6.28; a += 0.3) if (ground(p.x + Math.cos(a) * 1.2, p.z + Math.sin(a) * 1.2) !== p.y) { fail(`${s.name}: the yard of plot ${p.i} hangs over an edge`); break; } }
+  s.plots.forEach((p, i) => s.plots.slice(0, i).forEach(q => { if (p.l === q.l && near(p, q) < 2.3) fail(`${s.name}: plots ${q.i} and ${p.i} overlap`); }));
+  s.levels.forEach((L, l) => { for (let a = 0; a < 6.28; a += 0.05) if (L.r(a) - pathR(s, l, a) < 0.45) { fail(`${s.name}: the path on terrace ${l} leaves the ground`); break; } });
+  for (const [n, c] of Object.entries(s.spots)) if (s.plots.filter(p => p.spot === n).length !== c) fail(`${s.name}: not every ${n} has a plot`); for (const d of s.doors) if (Math.abs(s.levels[0].r(d.a) - s.r) > 0.02) fail(`${s.name}: a bridge misses the shore`);
+  for (const o of islets) if (o.i < s.i) { const edge = (q) => Array.from({ length: 90 }, (_, k) => { const a = k / 90 * Math.PI * 2, r = q.levels[0].r(a); return { x: q.x + Math.cos(a) * r, z: q.z + Math.sin(a) * r }; }), A = edge(o), B = edge(s), d = Math.min(...A.map(a => Math.min(...B.map(b => near(a, b))))); if (d < 5) fail(`${s.name} is only ${d.toFixed(1)} from ${o.name}`); }
+}
+{ // a town saved before the islands had shapes
+  const old = { b: [['wood', 3], ['wood', 4], ['home', 8], ['home', 25], ['stone', 6], ['clay', 31], ['kiln', 40], ['home', 50]].map(([t, p], id) => ({ id, t, p, lv: 2, yard: 1, k: 0 })), done: { b1: {} }, step: 9 }, t = new Town(old); if (t.b.length !== 8 || new Set(t.b.map(b => b.p)).size !== 8) fail('an old town loses buildings'); for (const b of t.b) { const p = plots[b.p], d = BUILD[b.t]; if ((d.spot || null) !== p.spot) fail(`old ${b.t} ends on the wrong plot`); if (p.s !== (old.b[b.id].p < 30 ? 0 : 1)) fail(`old ${b.t} moves to another island`); }
+  const s = JSON.parse(JSON.stringify(t.save())), u = new Town(s); if (s.map !== MAP || u.b.map(b => b.p).join() !== t.b.map(b => b.p).join()) fail('a town moves again after saving');
+}
 // the town: a player who looks every 5 seconds and brings everything in
 const t = new Town(); let time = 0, last = 0; t.on = (e, s) => { if (e === 'step') { console.log(`${(time / 60).toFixed(1).padStart(6)} min (+${((time - last) / 60).toFixed(1)})  people ${t.people}/${t.jobs} joy ${t.joy}  ${s.say}`); last = time; } };
 const cnt = (x) => t.b.filter(b => b.t === x).length;
@@ -29,7 +35,7 @@ function tryPlace(x) { if (!t.open(x) || !t.pay(t.cost(x), true)) return false; 
 while (t.step < STEPS.length && time < 6 * 3600) {
   t.tick(1); time++; if (time % 5) continue; for (const b of t.b) if (b.yard) t.take(b, 99);
   const s = STEPS[t.step]; if (!s) break; const n = s.need, short = {}; const want = (c) => { for (const r in c) if (t.res[r] < c[r]) short[r] = 1; };
-  if (n.work) { const c = t.workCost(n.work, works[n.work].par + 3); if (Object.values(c).some(v => v > t.room)) { tryPlace('store') || want(t.cost('store')); } else if (t.pay(c, true)) { t.finish(n.work, works[n.work].par + 3, {}); continue; } else want(c); }
+  if (n.work) { const c = works[n.work].cost; if (Object.values(c).some(v => v > t.room)) { tryPlace('store') || want(t.cost('store')); } else if (t.pay(c, true)) { t.finish(n.work, {}); continue; } else want(c); }
   if (n.b) { const x = Object.keys(n.b)[0]; if (!tryPlace(x)) want(t.cost(x)); }
   const homes = t.b.filter(b => b.t === 'home'), rate = (r) => t.b.filter(b => BUILD[b.t].makes === r).reduce((a, b) => a + t.speed(b) / BUILD[b.t].every, 0);
   if (t.open('home') && (t.people < t.jobs + 1 || n.people) && !n.work) { const u = homes.find(h => t.canUp(h)); if (u && t.pay(t.upCost(u), true)) t.upgrade(u); else if (!tryPlace('home')) want(t.cost('home')); }
